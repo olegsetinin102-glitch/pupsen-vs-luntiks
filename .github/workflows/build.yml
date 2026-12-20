@@ -3,8 +3,6 @@ name: Build Android APK
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
 
 jobs:
   build-apk:
@@ -19,6 +17,23 @@ jobs:
           version: 4.8.0
           include-templates: true
 
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Configure Godot Android SDK & keystore
+        run: |
+          mkdir -p ~/.config/godot ~/.android
+          cat << 'EOF' > ~/.config/godot/editor_settings-4.editor_settings
+          [export]
+          android/android_sdk_path = "/usr/local/lib/android/sdk"
+          EOF
+          if [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkeypair -v -keystore ~/.android/debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
       - name: Create output dir
         run: mkdir -p build
 
@@ -27,6 +42,7 @@ jobs:
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: pupsen-vs-luntiks-apk
           path: build/pupsen-vs-luntiks.apk
