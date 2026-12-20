@@ -7,20 +7,33 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /home/runner/android-sdk
+      ANDROID_SDK_ROOT: /home/runner/android-sdk
+
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
 
-      - uses: android-actions/setup-android@v3
-
-      - name: Install Android build-tools
+      - name: Download Android command-line tools
         run: |
-          yes | sdkmanager --licenses || true
-          sdkmanager "build-tools;34.0.0" "platform-tools"
+          mkdir -p $ANDROID_HOME/cmdline-tools
+          cd $ANDROID_HOME/cmdline-tools
+          wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O tools.zip
+          unzip -q tools.zip
+          mv cmdline-tools latest
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> $GITHUB_PATH
+          echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
+
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools" "build-tools;34.0.0" "platforms;android-34"
 
       - name: Create debug keystore
         run: |
@@ -34,14 +47,14 @@ jobs:
           sudo mv Godot_v4.8-stable_linux.x86_64 /usr/local/bin/godot
           chmod +x /usr/local/bin/godot
 
-      - name: Download Godot templates
+      - name: Download Godot export templates
         run: |
           wget -q https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz
           unzip -q Godot_v4.8-stable_export_templates.tpz
           mkdir -p ~/.local/share/godot/export_templates/4.8.stable
           mv templates/* ~/.local/share/godot/export_templates/4.8.stable/
 
-      - name: Export APK
+      - name: Configure Godot and export preset
         run: |
           rm -f export_presets.cfg export_presents.cfg
           cat > export_presets.cfg << 'EOF'
@@ -81,10 +94,13 @@ jobs:
           [gd_resource type="EditorSettings" format=3]
 
           [resource]
-          export/android/android_sdk_path = "$ANDROID_SDK_ROOT"
+          export/android/android_sdk_path = "$ANDROID_HOME"
           export/android/java_sdk_path = "$JAVA_HOME"
           EOF
+          cp ~/.config/godot/editor_settings-4.tres ~/.config/godot/editor_settings-4.8.tres
 
+      - name: Import and Export APK
+        run: |
           godot --headless --path . --import || true
           godot --headless --path . --export-debug "Android" builds/android/game.apk
 
