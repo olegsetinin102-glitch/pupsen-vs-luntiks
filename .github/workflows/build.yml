@@ -1,27 +1,29 @@
 name: Build Android APK
 
 on:
-  workflow_dispatch:
   push:
+    branches: [ main ]
+  workflow_dispatch:
 
 jobs:
-  export-android:
-    name: Export Android APK
+  build-android:
     runs-on: ubuntu-latest
-    container:
-      image: barichello/godot-ci:4.8
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Output Directory
-        run: mkdir -p build
-
-      - name: Export Android Debug APK
-        run: godot --headless --verbose --export-debug "Android" build/pupsen-vs-luntiks.apk
+      - name: Build Android APK
+        uses: appsinacup/action_export_godot_game@master
+        with:
+          godot-version: 4.8-stable
+          game-name: PupsenMarmelad
+          platform-name: Android
+          secret-android-keystore-base64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          secret-android-keystore-password: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          secret-android-keystore-user: ${{ secrets.ANDROID_KEYSTORE_USER }}
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: pupsen-vs-luntiks-apk
-          path: build/pupsen-vs-luntiks.apk
+          name: android-apk
+          path: builds/android/*.apk
