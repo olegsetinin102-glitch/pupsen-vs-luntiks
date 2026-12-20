@@ -1,29 +1,95 @@
-name: Build Android APK
+name: Build APK
 
 on:
   push:
-    branches: [ main ]
   workflow_dispatch:
 
 jobs:
-  build-android:
+  build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Build Android APK
-        uses: appsinacup/action_export_godot_game@master
+      - uses: actions/setup-java@v4
         with:
-          godot-version: 4.8-stable
-          game-name: PupsenMarmelad
-          platform-name: Android
-          secret-android-keystore-base64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          secret-android-keystore-password: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          secret-android-keystore-user: ${{ secrets.ANDROID_KEYSTORE_USER }}
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android build-tools
+        run: |
+          yes | sdkmanager --licenses || true
+          sdkmanager "build-tools;34.0.0" "platform-tools"
+
+      - name: Create debug keystore
+        run: |
+          mkdir -p ~/.android
+          keytool -genkey -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+
+      - name: Download Godot 4.8
+        run: |
+          wget -q https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip
+          unzip -q Godot_v4.8-stable_linux.x86_64.zip
+          sudo mv Godot_v4.8-stable_linux.x86_64 /usr/local/bin/godot
+          chmod +x /usr/local/bin/godot
+
+      - name: Download Godot templates
+        run: |
+          wget -q https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz
+          unzip -q Godot_v4.8-stable_export_templates.tpz
+          mkdir -p ~/.local/share/godot/export_templates/4.8.stable
+          mv templates/* ~/.local/share/godot/export_templates/4.8.stable/
+
+      - name: Export APK
+        run: |
+          rm -f export_presets.cfg export_presents.cfg
+          cat > export_presets.cfg << 'EOF'
+          [preset.0]
+          name="Android"
+          platform="Android"
+          runnable=true
+          advanced_options=false
+          dedicated_server=false
+          custom_features=""
+          export_filter="all_resources"
+          include_filter=""
+          exclude_filter=""
+          export_path="builds/android/game.apk"
+
+          [preset.0.options]
+          custom_template/debug=""
+          custom_template/release=""
+          gradle_build/use_gradle_build=false
+          arch/armeabi-v7a=true
+          arch/arm64-v8a=true
+          package/unique_name="com.pupsen.marmelad"
+          package/name="Pupsen"
+          package/signed=true
+          version/code=1
+          version/name="1.0"
+          screen/immersive_mode=true
+          keystore/debug="/home/runner/.android/debug.keystore"
+          keystore/debug_user="androiddebugkey"
+          keystore/debug_password="android"
+          permissions/read_external_storage=true
+          permissions/manage_external_storage=true
+          EOF
+
+          mkdir -p ~/.config/godot builds/android
+          cat > ~/.config/godot/editor_settings-4.tres << EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_SDK_ROOT"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          EOF
+
+          godot --headless --path . --import || true
+          godot --headless --path . --export-debug "Android" builds/android/game.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: android-apk
-          path: builds/android/*.apk
+          name: game-apk
+          path: builds/android/game.apk
