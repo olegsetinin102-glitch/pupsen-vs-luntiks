@@ -7,9 +7,6 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    env:
-      ANDROID_HOME: /home/runner/android-sdk
-      ANDROID_SDK_ROOT: /home/runner/android-sdk
 
     steps:
       - uses: actions/checkout@v5
@@ -20,34 +17,14 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Download Android command-line tools
-        run: |
-          mkdir -p $ANDROID_HOME/cmdline-tools
-          cd $ANDROID_HOME/cmdline-tools
-          wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O tools.zip
-          unzip -q tools.zip
-          mv cmdline-tools latest
-          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> $GITHUB_PATH
-          echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
-
-      - name: Install Android SDK packages (sdkmanager)
-        run: |
-          yes | sdkmanager --licenses --sdk_root=$ANDROID_HOME > /dev/null || true
-          sdkmanager --install "platform-tools" "platforms;android-36" --sdk_root=$ANDROID_HOME
-
-      - name: Install build-tools 36.1.0 manually
-        run: |
-          mkdir -p $ANDROID_HOME/build-tools/36.1.0
-          cd /tmp
-          wget -q https://dl.google.com/android/repository/build-tools_r36.1_linux.zip -O build-tools.zip
-          unzip -q build-tools.zip
-          mv android-*/* $ANDROID_HOME/build-tools/36.1.0/
-          chmod +x $ANDROID_HOME/build-tools/36.1.0/*
-
-      - name: Verify build-tools
-        run: |
-          ls -la $ANDROID_HOME/build-tools/36.1.0/
-          $ANDROID_HOME/build-tools/36.1.0/apksigner version
+      - name: Setup Android CLI and SDK
+        id: android
+        uses: premex-ab/setup-android-cli@v1
+        with:
+          packages: |
+            platform-tools
+            build-tools/36.1.0
+            platforms/android-36
 
       - name: Create debug keystore
         run: |
@@ -69,6 +46,8 @@ jobs:
           mv templates/* ~/.local/share/godot/export_templates/4.8.stable/
 
       - name: Configure Godot and export preset
+        env:
+          ANDROID_SDK_PATH: ${{ steps.android.outputs.sdk-path }}
         run: |
           rm -f export_presets.cfg export_presents.cfg
           cat > export_presets.cfg << 'EOF'
@@ -108,7 +87,7 @@ jobs:
           [gd_resource type="EditorSettings" format=3]
 
           [resource]
-          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/android_sdk_path = "$ANDROID_SDK_PATH"
           export/android/java_sdk_path = "$JAVA_HOME"
           EOF
           cp ~/.config/godot/editor_settings-4.tres ~/.config/godot/editor_settings-4.8.tres
