@@ -1,73 +1,87 @@
-name: Build APK
+name: Build Android APK
 
 on:
-  push:
-    branches: [ main ]
   workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
 
 jobs:
-  build:
+  build-android:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: '17'
 
-      - name: Install Android SDK via shell
+      - name: Install Android SDK & Godot 4.8
+        shell: bash
         run: |
-          set -e
-          SDK_ROOT="$HOME/android-sdk"
-          mkdir -p "$SDK_ROOT/cmdline-tools"
-          if [ ! -d "$SDK_ROOT/cmdline-tools/latest" ]; then
-            wget -q -O /tmp/cmdtools.zip "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
-            unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools_extract
-            mv /tmp/cmdtools_extract/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
-            rm -rf /tmp/cmdtools.zip /tmp/cmdtools_extract
+          set -euo pipefail
+          GODOT_VER="4.8-stable"
+          GODOT_ZIP="Godot_v${GODOT_VER}_linux.x86_64.zip"
+          TPZ_ZIP="Godot_v${GODOT_VER}_export_templates.tpz"
+
+          mkdir -p /opt/godot /root/.local/share/godot/templates/${GODOT_VER} /opt/android-sdk/cmdline-tools
+
+          wget -q "https://github.com/godotengine/godot/releases/download/${GODOT_VER}/${GODOT_ZIP}" -O /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /opt/godot
+          mv /opt/godot/Godot_v* /opt/godot/godot
+          chmod +x /opt/godot/godot
+
+          wget -q "https://github.com/godotengine/godot/releases/download/${GODOT_VER}/${TPZ_ZIP}" -O /tmp/templates.tpz
+          unzip -q /tmp/templates.tpz -d /tmp/tpz_out
+          mv /tmp/tpz_out/templates/* /root/.local/share/godot/templates/${GODOT_VER}/
+
+          wget -q "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip" -O /tmp/cmdline.zip
+          unzip -q /tmp/cmdline.zip -d /opt/android-sdk/cmdline-tools
+          mv /opt/android-sdk/cmdline-tools/cmdline-tools /opt/android-sdk/cmdline-tools/latest
+
+          yes | /opt/android-sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/opt/android-sdk \
+            "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+
+          echo "ANDROID_HOME=/opt/android-sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=/opt/android-sdk" >> "$GITHUB_ENV"
+          echo "/opt/godot" >> "$GITHUB_PATH"
+
+      - name: Generate debug keystore if missing
+        shell: bash
+        run: |
+          mkdir -p builds/android
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v -keystore debug.keystore \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass android -keypass android \
+              -dname "CN=Android Debug,O=Android,C=US"
           fi
-          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --licenses >/dev/null
-          "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" \
-            "platform-tools" "platforms;android-36" "build-tools;36.1.0"
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
-      - name: Create debug keystore
+      - name: Export Android APK
+        shell: bash
         run: |
-          set -e
-          mkdir -p ~/.android
-          keytool -genkey -v -keystore ~/.android/debug.keystore \
-            -storepass android -alias androiddebugkey \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+          godot --headless --verbose --export-release "Android" builds/android/game.apk
+          ls -lh builds/android/game.apk
 
-      - name: Download Godot 4.8
-        run: |
-          set -e
-          wget -q -O godot.zip "https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip"
-          unzip -q godot.zip
-          sudo mv Godot_v4.8-stable_linux.x86_64 /usr/local/bin/godot
-          chmod +x /usr/local/bin/godot
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: game-apk
+          path: builds/android/game.apk
 
-      - name: Download export templates
+      - name: Publish APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
-          set -e
-          wget -q -O templates.tpz "https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz"
-          mkdir -p ~/.local/share/godot/export_templates/4.8.stable
-          unzip -q templates.tpz -d /tmp/templates
-          mv /tmp/templates/templates/* ~/.local/share/godot/export_templates/4.8.stable/
-
-      - name: Configure Godot and export APK
-        run: |
-          set -e
-          SDK_ROOT="$HOME/android-sdk"
-          mkdir -p ~/.config/godot builds/android
-          cat > ~/.config/godot/editor_settings-4.editor_settings <<EOF
-          [resource]
-          export/android/android_sdk_path = "${SDK_ROOT}"
-          export/android/debug
+          TAG_NAME="apk-${GITHUB.RUN_NUMBER}"
+          gh release create "$TAG_NAME" builds/android/game.apk \
+            --title "Pupsen vs Luntiks (build #${GITHUB.RUN_NUMBER})" \
+            --notes "Автосборка Android APK из ветки ${GITHUB.REF_NAME}"
