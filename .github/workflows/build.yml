@@ -2,12 +2,12 @@ name: Build APK
 
 on:
   push:
+    branches: [ main ]
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -18,100 +18,53 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Setup Android CLI and SDK
-        id: android
-        uses: premex-ab/setup-android-cli@v1
-        with:
-          packages: |
-            platform-tools
-            build-tools/36.1.0
-            platforms/android-36
+      - name: Install Android SDK via shell
+        run: |
+          set -e
+          SDK_ROOT="$HOME/android-sdk"
+          mkdir -p "$SDK_ROOT/cmdline-tools"
+          if [ ! -d "$SDK_ROOT/cmdline-tools/latest" ]; then
+            wget -q -O /tmp/cmdtools.zip "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
+            unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools_extract
+            mv /tmp/cmdtools_extract/cmdline-tools "$SDK_ROOT/cmdline-tools/latest"
+            rm -rf /tmp/cmdtools.zip /tmp/cmdtools_extract
+          fi
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --licenses >/dev/null
+          "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" \
+            "platform-tools" "platforms;android-36" "build-tools;36.1.0"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
       - name: Create debug keystore
         run: |
           mkdir -p ~/.android
           keytool -genkey -v -keystore ~/.android/debug.keystore \
-            -storepass android -alias androiddebugkey -keypass android \
+            -storepass android -alias androiddebugkey \
             -keyalg RSA -keysize 2048 -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
 
       - name: Download Godot 4.8
         run: |
-          wget -q https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip -O godot.zip
+          set -e
+          wget -q -O godot.zip "https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip"
           unzip -q godot.zip
           sudo mv Godot_v4.8-stable_linux.x86_64 /usr/local/bin/godot
           chmod +x /usr/local/bin/godot
 
-      - name: Download Godot export templates
+      - name: Download export templates
         run: |
-          wget -q https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz -O templates.tpz
-          unzip -q templates.tpz
+          set -e
+          wget -q -O templates.tpz "https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz"
           mkdir -p ~/.local/share/godot/export_templates/4.8.stable
-          mv templates/* ~/.local/share/godot/export_templates/4.8.stable/
-          ls -la ~/.local/share/godot/export_templates/4.8.stable/
+          unzip -q templates.tpz -d /tmp/templates
+          mv /tmp/templates/templates/* ~/.local/share/godot/export_templates/4.8.stable/
 
-      - name: Configure Godot and export preset
-        env:
-          ANDROID_SDK_PATH: ${{ steps.android.outputs.sdk-path }}
+      - name: Configure Godot and export APK
         run: |
-          rm -f export_presets.cfg export_presents.cfg
-
-          cat > export_presets.cfg << 'EOF'
-          [preset.0]
-
-          name="Android"
-          platform="Android"
-          runnable=true
-          dedicated_server=false
-          custom_features=""
-          export_filter="all_resources"
-          include_filter=""
-          exclude_filter=""
-          export_path="builds/android/game.apk"
-
-          [preset.0.options]
-
-          custom_template/debug=""
-          custom_template/release=""
-          gradle_build/use_gradle_build=false
-          architectures/armeabi-v7a=false
-          architectures/arm64-v8a=true
-          version/code=1
-          version/name="1.0"
-          package/unique_name="com.pupsen.marmelad"
-          package/name="Pupsen"
-          package/signed=true
-          screen/immersive_mode=true
-          keystore/debug="/home/runner/.android/debug.keystore"
-          keystore/debug_user="androiddebugkey"
-          keystore/debug_password="android"
-          permissions/read_external_storage=true
-          permissions/write_external_storage=true
-          EOF
-
+          set -e
+          SDK_ROOT="$HOME/android-sdk"
           mkdir -p ~/.config/godot builds/android
-          cat > ~/.config/godot/editor_settings-4.tres << EOF
-          [gd_resource type="EditorSettings" format=3]
-
+          cat > ~/.config/godot/editor_settings-4.editor_settings <<EOF
           [resource]
-          export/android/android_sdk_path = "$ANDROID_SDK_PATH"
-          export/android/java_sdk_path = "$JAVA_HOME"
-          export/android/debug_keystore = "/home/runner/.android/debug.keystore"
-          export/android/debug_keystore_user = "androiddebugkey"
-          export/android/debug_keystore_pass = "android"
-          EOF
-          cp ~/.config/godot/editor_settings-4.tres ~/.config/godot/editor_settings-4.8.tres
-
-      - name: Import and Export APK
-        run: |
-          godot --headless --path . --import || true
-          godot --headless --path . --export-debug "Android" builds/android/game.apk
-          ls -la builds/android/
-
-      - name: Upload APK
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: game-apk
-          path: builds/android/game.apk
-          if-no-files-found: warn
+          export/android/android_sdk_path = "${SDK_ROOT}"
+          export/
