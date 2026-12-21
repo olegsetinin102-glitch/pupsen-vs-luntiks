@@ -8,6 +8,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -37,6 +39,7 @@ jobs:
 
       - name: Create debug keystore
         run: |
+          set -e
           mkdir -p ~/.android
           keytool -genkey -v -keystore ~/.android/debug.keystore \
             -storepass android -alias androiddebugkey \
@@ -67,4 +70,4 @@ jobs:
           cat > ~/.config/godot/editor_settings-4.editor_settings <<EOF
           [resource]
           export/android/android_sdk_path = "${SDK_ROOT}"
-          export/
+          export/android/debug
